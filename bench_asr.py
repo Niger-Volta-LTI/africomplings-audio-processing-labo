@@ -3,10 +3,11 @@ import csv
 import logging
 import os
 import platform
-import sys
+import re
 import time
+import unicodedata
 import warnings
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 
 import pandas as pd
 import soundfile as sf
@@ -121,12 +122,11 @@ def get_audio_duration(wav_path):
 
 def load_model(model_name, device=None):
     full_name = resolve_model(model_name)
-    display = model_name if model_name in MODEL_ALIASES else full_name
     if "/" in full_name:
         from transformers import pipeline
 
         hf_device = f"mps:{0}" if device == "mps" else (0 if device == "cuda" else -1)
-        print(f"Loading HF model {display} on {device}...")
+        print(f"Loading HF model {display_name(model_name)} on {device}...")
         stderr_ctrl.suppress()
         try:
             pipe = pipeline(
@@ -142,7 +142,7 @@ def load_model(model_name, device=None):
 
         whisper_device = "cpu" if device == "mps" else (device or "cpu")
         note = f" (Whisper -> CPU)" if device == "mps" else ""
-        print(f"Loading Whisper {display} on {whisper_device}{note}...")
+        print(f"Loading Whisper {model_name} on {whisper_device}{note}...")
         stderr_ctrl.suppress()
         try:
             m = whisper.load_model(model_name, device=whisper_device)
@@ -151,12 +151,21 @@ def load_model(model_name, device=None):
         return "whisper", m
 
 
+def normalize_text(text):
+    text = unicodedata.normalize("NFC", text)
+    text = text.lower()
+    text = re.sub(r"[^\w\s]", "", text)
+    return text.strip()
+
+
 def compute_wer(reference, hypothesis):
     from jiwer import wer
 
-    if not reference.strip() and not hypothesis.strip():
+    ref_clean = normalize_text(reference)
+    hyp_clean = normalize_text(hypothesis)
+    if not ref_clean and not hyp_clean:
         return 0.0
-    return wer(reference, hypothesis)
+    return wer(ref_clean, hyp_clean)
 
 
 def run_benchmark(audio_dir, tsv_path, model_names, language=None, device=None):
